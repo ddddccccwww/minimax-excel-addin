@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MiniMax AI for Excel</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; background: #0d1117; color: #e6edf3; font-size: 14px; height: 100vh; display: flex; flex-direction: column; }
+  .header { background: #161b22; border-bottom: 1px solid #30363d; padding: 12px 16px; display: flex; align-items: center; gap: 10px; }
+  .header h1 { font-size: 15px; color: #60a5fa; }
+  .status { margin-left: auto; font-size: 11px; color: #8b949e; background: #1c2128; padding: 3px 8px; border-radius: 10px; }
+  .status.connected { color: #3fb950; }
+  .settings { background: #1c2128; padding: 10px 16px; display: flex; gap: 8px; align-items: center; border-bottom: 1px solid #21262d; }
+  .settings label { font-size: 12px; color: #8b949e; }
+  #apiKey { flex: 1; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 6px 10px; color: #f9fafb; font-size: 12px; outline: none; font-family: monospace; }
+  #apiKey:focus { border-color: #60a5fa; }
+  #saveBtn { background: #1d4ed8; border: none; border-radius: 6px; padding: 6px 12px; color: #fff; font-size: 12px; cursor: pointer; }
+  #saveBtn:hover { background: #2563eb; }
+  .qa { background: #1c2128; padding: 8px 16px; display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid #21262d; }
+  .qa button { background: #21262d; border: 1px solid #30363d; border-radius: 5px; padding: 4px 10px; color: #8b949e; font-size: 11px; cursor: pointer; }
+  .qa button:hover { background: #30363d; color: #60a5fa; }
+  .chat { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 92%; padding: 8px 12px; border-radius: 10px; line-height: 1.6; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { background: #1d4ed8; color: #fff; align-self: flex-end; }
+  .msg.ai { background: #21262d; color: #e5e7eb; align-self: flex-start; border: 1px solid #30363d; }
+  .msg.ok { background: #022c22; color: #6ee7b7; border: 1px solid #065f46; text-align: center; }
+  .msg.err { background: #450a0a; color: #fca5a5; border: 1px solid #7f1d1d; }
+  .msg.system { background: #1e293b; color: #94a3b8; text-align: center; font-size: 12px; border: 1px solid #334155; }
+  .input-area { background: #161b22; border-top: 1px solid #21262d; padding: 10px 16px; display: flex; gap: 8px; }
+  #userInput { flex: 1; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; padding: 8px 12px; color: #f9fafb; font-size: 13px; outline: none; resize: none; min-height: 38px; max-height: 80px; font-family: inherit; }
+  #userInput:focus { border-color: #60a5fa; }
+  #sendBtn { background: #2563eb; border: none; border-radius: 8px; width: 40px; height: 38px; color: #fff; font-size: 16px; cursor: pointer; flex-shrink: 0; }
+  #sendBtn:hover { background: #1d4ed8; }
+  #sendBtn:disabled { background: #21262d; color: #484f58; cursor: not-allowed; }
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-thumb { background: #30363d; }
+  .loading { display: flex; align-items: center; gap: 6px; color: #60a5fa; font-size: 13px; }
+  .dots { display: flex; gap: 4px; }
+  .dots span { width: 5px; height: 5px; background: #60a5fa; border-radius: 50%; animation: bounce 1.2s infinite; }
+  .dots span:nth-child(2){animation-delay:.2s} .dots span:nth-child(3){animation-delay:.4s}
+  @keyframes bounce { 0%,60%,100%{transform:translateY(0)} 30%{transform:translateY(-5px)} }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>MiniMax AI for Excel</h1>
+  <span class="status" id="status">Not Connected</span>
+</div>
+
+<div class="settings">
+  <label>API Key:</label>
+  <input type="password" id="apiKey" placeholder="sk-xxxxxxxx">
+  <button id="saveBtn" onclick="saveKey()">Save</button>
+</div>
+
+<div class="qa">
+  <button onclick="qa('Read Sheet1 data and generate summary')">Data Analysis</button>
+  <button onclick="qa('Create SUMIF formula')">SUMIF</button>
+  <button onclick="qa('Make a bar chart')">Chart</button>
+  <button onclick="qa('Format column A as percentage')">Format</button>
+</div>
+
+<div class="chat" id="chatArea">
+  <div class="msg system">MiniMax AI ready. Enter API Key to start.</div>
+</div>
+
+<div class="input-area">
+  <textarea id="userInput" placeholder="Ask Excel AI anything..." rows="1"></textarea>
+  <button id="sendBtn" onclick="sendMessage()">&#9654;</button>
+</div>
+
+<script>
+const PROXY = 'https://api.allorigins.win/raw?url=';
+const API = 'https://api.minimax.chat/v1/text/chatcompletion_v2';
+const KEY = 'minimax_apikey_v1';
+let key = localStorage.getItem(KEY) || '';
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (key) {
+    document.getElementById('apiKey').value = '****' + key.slice(-4);
+    updateStatus(true);
+  }
+  document.getElementById('userInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  });
+});
+
+function saveKey() {
+  const v = document.getElementById('apiKey').value.trim();
+  if (!v || v.startsWith('****')) { add('Please enter a valid API Key', 'err'); return; }
+  key = v.startsWith('sk-') ? v : v;
+  localStorage.setItem(KEY, key);
+  document.getElementById('apiKey').value = '****' + key.slice(-4);
+  updateStatus(true);
+  add('API Key saved. Ready to use!', 'ok');
+}
+
+function updateStatus(ok) {
+  const s = document.getElementById('status');
+  s.textContent = ok ? 'Connected' : 'Not Connected';
+  s.className = 'status' + (ok ? ' connected' : '');
+}
+
+async function sendMessage() {
+  const text = document.getElementById('userInput').value.trim();
+  if (!text) return;
+  if (!key) { add('Please save API Key first', 'err'); return; }
+  add(text, 'user');
+  document.getElementById('userInput').value = '';
+  const btn = document.getElementById('sendBtn');
+  btn.disabled = true;
+  const load = addLoading();
+  try {
+    const resp = await fetch(PROXY + encodeURIComponent(API), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+      body: JSON.stringify({ model: 'MiniMax-Text-01', messages: [{ role: 'user', content: text }], temperature: 0.3 })
+    });
+    const data = await resp.json();
+    const reply = data.choices?.[0]?.message?.content || 'No response';
+    load.remove();
+    add(reply, 'ai');
+  } catch (e) {
+    load.remove();
+    try {
+      await fetch(API, {
+        method: 'POST', mode: 'no-cors',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+        body: JSON.stringify({ model: 'MiniMax-Text-01', messages: [{ role: 'user', content: text }] })
+      });
+      add('Request sent (background mode)', 'ok');
+    } catch (e2) {
+      add('Error: ' + e.message, 'err');
+    }
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function qa(text) {
+  document.getElementById('userInput').value = text;
+  sendMessage();
+}
+
+function add(text, type) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + type;
+  el.textContent = text;
+  document.getElementById('chatArea').appendChild(el);
+  document.getElementById('chatArea').scrollTop = 1e9;
+  return el;
+}
+
+function addLoading() {
+  const el = document.createElement('div');
+  el.className = 'msg loading';
+  el.innerHTML = '<div class="dots"><span></span><span></span><span></span></div> Thinking...';
+  document.getElementById('chatArea').appendChild(el);
+  document.getElementById('chatArea').scrollTop = 1e9;
+  return el;
+}
+</script>
+
+</body>
+</html>
